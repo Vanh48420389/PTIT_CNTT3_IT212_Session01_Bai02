@@ -1,0 +1,32 @@
+BÀI 2: TÍNH TOÁN — CƠ CHẾ TOKENIZATION & CONTEXT WINDOW
+
+1. CƠ CHẾ TOKENIZATION & ĐẶC THÙ XỬ LÝ TIẾNG VIỆT
+- Tokenization là gì: Là quá trình phân tách chuỗi văn bản tự nhiên đầu vào thành các đơn vị nhỏ nhất gọi là token (từ, cụm từ, sub-word hoặc ký tự) và chuyển đổi chúng thành các mã số định danh (Token IDs) để mô hình LLM có thể hiểu và tính toán.
+- Vì sao Tiếng Việt tốn nhiều token hơn Tiếng Anh:
+  + Ngữ liệu huấn luyện Tokenizer (Vocabulary): Các bộ Tokenizer phổ biến (BPE của Llama, Qwen,...) được huấn luyện chủ yếu trên văn bản Tiếng Anh, nên từ vựng Tiếng Anh thường nằm trọn vẹn trong 1 token.
+  + Đặc thù Tiếng Việt: Tiếng Việt có nhiều từ ghép, phụ âm ghép và ký tự có dấu thanh điệu (Unicode phức tạp). Do không có sẵn trong từ điển tokenizer, 1 từ Tiếng Việt thường bị bẻ nhỏ thành nhiều sub-words hoặc từng byte riêng lẻ (byte-fallback). 
+  + Hệ quả: 1 từ Tiếng Anh tiêu tốn ~1 - 1.3 token, trong khi 1 từ Tiếng Việt có thể tốn từ 1.5 - 2.5 token.
+
+2. HIỆN TƯỢNG KHI GỬI REQUEST & PHÂN TÍCH LỖI TRÀN CONTEXT WINDOW
+- Hiện tượng: Xảy ra lỗi "Tràn Context Window" (Context Window Overflow) dẫn đến cắt cụt dữ liệu (Truncation).
+- Nguyên nhân: 
+  + Context Window là tổng giới hạn số token tối đa mà mô hình có thể xử lý trong một phiên làm việc (Bao gồm: Input Prompt Tokens + Output Completion Tokens).
+  + Ở đây: Request đầu vào (12,000 tokens) > Context Window tối đa của mô hình (8,192 tokens).
+- Hậu quả đối với chất lượng tóm tắt:
+  + Bị mất thông tin (Data Loss): Ollama tự động cắt xén (truncate) bớt phần nội dung vượt quá giới hạn (khoảng gần 4,000 tokens bị loại bỏ).
+  + Không có không gian sinh câu trả lời: Input đã chiếm trọn context khiến mô hình không còn token trống để sinh văn bản tóm tắt (Output budget = 0), dẫn đến câu trả lời bị cụt lủn hoặc phát sinh lỗi runtime.
+  + Ảo giác (Hallucination): Do ngữ cảnh bị cắt xén đứt đoạn, mô hình đưa ra bản tóm tắt sai lệch nội dung tài liệu gốc.
+
+3. ĐỀ XUẤT 2 GIẢI PHÁP KỸ THUẬT KHẮC PHỤC
+- Giải pháp 1: Kỹ thuật Chia nhỏ và Gộp tóm tắt (Chunking & MapReduce)
+  + Cách thực hiện: Chia tài liệu 12,000 tokens thành các đoạn nhỏ (chunks ~2,000 - 3,000 tokens, có overlap 100 - 200 tokens).
+    * Bước Map: Gửi từng chunk vào LLM để tóm tắt từng phần.
+    * Bước Reduce: Gộp các bản tóm tắt con lại và gửi cho LLM để tổng hợp thành bản tóm tắt cuối cùng.
+  + Ưu điểm: Hoàn toàn không phụ thuộc vào giới hạn Context Window, có thể tóm tắt tài liệu có độ dài bất kỳ.
+
+- Giải pháp 2: Mở rộng Context Window trong Ollama (Cấu hình num_ctx)
+  + Cách thực hiện: Bản thân kiến trúc Qwen2.5 hỗ trợ context dài (tối đa 32k/128k). Ta có thể tăng context window lên 16k hoặc 32k bằng cách tạo Modelfile:
+    FROM qwen2.5-coder:7b
+    PARAMETER num_ctx 16384
+    Sau đó build lại model: `ollama create qwen2.5-coder-16k -f Modelfile` (hoặc cấu hình `num_ctx: 16384` trực tiếp trong Spring AI options).
+  + Ưu điểm: Giữ nguyên toàn bộ nội dung trong 1 request, xử lý nhanh trong 1 lần gọi (Cần đảm bảo máy chủ đủ RAM/VRAM cho KV Cache).
